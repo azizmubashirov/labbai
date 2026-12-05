@@ -45,11 +45,16 @@ function readNumber(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder()
+
 /**
  * Turns the answer's `url_citation` annotations into search results, one per source URL in the
- * order they are first cited. The snippet is the part of the answer the source supports.
+ * order they are first cited. The snippet is the part of the answer the source supports; Gemini
+ * reports its `start_index`/`end_index` as UTF-8 byte offsets, so the slice is taken on bytes.
  */
 function citationsToResults(answer: string, annotations: unknown[]): GeminiGroundedSearchResult[] {
+  const answerBytes = utf8Encoder.encode(answer)
   const results: GeminiGroundedSearchResult[] = []
   const seen = new Set<string>()
   for (const annotation of annotations) {
@@ -61,7 +66,7 @@ function citationsToResults(answer: string, annotations: unknown[]): GeminiGroun
     seen.add(link)
     const start = readNumber(citation.start_index)
     const end = readNumber(citation.end_index)
-    const cited = end > start ? answer.slice(start, end).trim() : ''
+    const cited = end > start ? utf8Decoder.decode(answerBytes.subarray(start, end)).trim() : ''
     results.push({
       title: typeof citation.title === 'string' ? citation.title : link,
       link,
