@@ -4,14 +4,20 @@
 import { loggerMock, resetEnvMock, setEnv } from '@labbai/testing'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockExecuteTool } = vi.hoisted(() => ({
+const { mockExecuteTool, mockGeminiAvailable, mockGeminiSearch } = vi.hoisted(() => ({
   mockExecuteTool: vi.fn(),
+  mockGeminiAvailable: vi.fn(),
+  mockGeminiSearch: vi.fn(),
 }))
 
 vi.mock('@/lib/copilot/generated/tool-catalog-v1', () => ({
   WebSearch: { id: 'web_search' },
 }))
 vi.mock('@/tools', () => ({ executeTool: mockExecuteTool }))
+vi.mock('@/lib/internal/search/gemini-grounded-search', () => ({
+  isGeminiGroundedSearchAvailable: mockGeminiAvailable,
+  executeGeminiGroundedSearch: mockGeminiSearch,
+}))
 
 import { searchOnlineServerTool } from '@/lib/copilot/tools/server/other/search-online'
 import { ResolvedSecretTraceRegistry } from '@/executor/utils/resolved-secret-trace-registry'
@@ -32,6 +38,7 @@ describe('online search model boundary', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     setEnv({ EXA_API_KEY: 'exa-key', SERPER_API_KEY: 'serper-key' })
+    mockGeminiAvailable.mockReturnValue(true)
   })
 
   afterAll(resetEnvMock)
@@ -95,5 +102,37 @@ describe('online search model boundary', () => {
     const logger = loggerMock.createLogger.mock.results.at(-1)?.value
     expect(JSON.stringify(logger?.warn.mock.calls)).toContain('{{SEARCH_QUERY}}')
     expect(JSON.stringify(logger?.warn.mock.calls)).not.toContain('private search query')
+  })
+
+  it('falls back to Gemini grounded search when neither Exa nor Serper is configured', async () => {
+    setEnv({ EXA_API_KEY: '', SERPER_API_KEY: '' })
+    mockGeminiSearch.mockResolvedValue({
+      answer: 'Grounded answer',
+      results: [{ title: 'a.test', link: 'https://a.test', snippet: 'Grounded', position: 1 }],
+      model: 'google/gemini-3.5-flash-lite',
+      tokens: { input: 10, output: 20, total: 30 },
+    })
+
+    const output = await searchOnlineServerTool.execute({ query: 'flights' }, { userId: 'user-1' })
+
+    expect(mockExecuteTool).not.toHaveBeenCalled()
+    expect(output).toMatchObject({
+      source: 'gemini',
+      answer: 'Grounded answer',
+      totalResults: 1,
+      results: [{ link: 'https://a.test' }],
+    })
+  })
+
+  it('projects a Gemini failure through the request registry', async () => {
+    setEnv({ EXA_API_KEY: '', SERPER_API_KEY: '' })
+    mockGeminiSearch.mockRejectedValue(new Error('Provider echoed private search query'))
+
+    await expect(
+      searchOnlineServerTool.execute(
+        { query: 'private search query' },
+        { userId: 'user-1', resolvedSecretTraceRegistry: activeQueryRegistry() }
+      )
+    ).rejects.toThrow('Provider echoed {{SEARCH_QUERY}}')
   })
 })

@@ -5,6 +5,10 @@ import { projectToolErrorMessageForCopilot } from '@/lib/copilot/request/tools/r
 import type { BaseServerTool, ServerToolContext } from '@/lib/copilot/tools/server/base-tool'
 import { env } from '@/lib/core/config/env'
 import { OrchestrationError } from '@/lib/core/orchestration/types'
+import {
+  executeGeminiGroundedSearch,
+  isGeminiGroundedSearchAvailable,
+} from '@/lib/internal/search/gemini-grounded-search'
 import { executeTool } from '@/tools'
 
 interface OnlineSearchParams {
@@ -28,7 +32,9 @@ interface SearchResponse {
   query: string
   type: string
   totalResults: number
-  source: 'exa' | 'serper'
+  /** Grounded summary of the results; set when the search ran through Gemini. */
+  answer?: string
+  source: 'exa' | 'serper' | 'gemini'
 }
 
 export const searchOnlineServerTool: BaseServerTool<OnlineSearchParams, SearchResponse> = {
@@ -106,6 +112,27 @@ export const searchOnlineServerTool: BaseServerTool<OnlineSearchParams, SearchRe
     }
 
     if (!hasSerperApiKey) {
+      if (isGeminiGroundedSearchAvailable()) {
+        try {
+          const grounded = await executeGeminiGroundedSearch(query)
+          return {
+            results: grounded.results,
+            query,
+            type,
+            totalResults: grounded.results.length,
+            answer: grounded.answer,
+            source: 'gemini',
+          }
+        } catch (geminiError) {
+          throw new OrchestrationError(
+            'conflict',
+            projectToolErrorMessageForCopilot(
+              toError(geminiError).message,
+              context?.resolvedSecretTraceRegistry
+            )
+          )
+        }
+      }
       throw new OrchestrationError(
         'forbidden',
         'Web search is not configured on this Labbai deployment and cannot be enabled from a tool. Answer from the workspace instead (grep/glob/read, search_sim_docs) or tell the user web search is unavailable.'
