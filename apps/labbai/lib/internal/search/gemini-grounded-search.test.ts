@@ -86,6 +86,28 @@ describe('executeGeminiGroundedSearch', () => {
     })
   })
 
+  it('reads citation offsets as UTF-8 bytes', async () => {
+    const answer = 'Kurs: 12 057 so‘m. Manba: Markaziy bank.'
+    const bytes = new TextEncoder().encode(answer)
+    const start = new TextEncoder().encode('Kurs: 12 057 so‘m. ').length
+    fetchMock.mockResolvedValue(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: answer,
+              annotations: [citation('https://cbu.test', 'cbu.test', start, bytes.length)],
+            },
+          },
+        ],
+      })
+    )
+
+    const output = await executeGeminiGroundedSearch('kurs')
+
+    expect(output.results[0].snippet).toBe('Manba: Markaziy bank.')
+  })
+
   it('surfaces the provider error message on a failed request', async () => {
     fetchMock.mockResolvedValue(
       Response.json({ errors: [{ message: 'Quota exceeded' }] }, { status: 429 })
