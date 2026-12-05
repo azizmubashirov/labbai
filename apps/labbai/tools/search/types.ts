@@ -15,7 +15,9 @@ export interface SearchResponse extends ToolResponse {
     }>
     query: string
     totalResults: number
-    source: 'exa'
+    /** Grounded summary of the results; set when the search ran through Gemini. */
+    answer?: string
+    source: 'exa' | 'gemini'
     cost: {
       input: number
       output: number
